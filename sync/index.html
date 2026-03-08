@@ -1,0 +1,1539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sync — Session Coordination</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --accent: #6366f1;
+      --accent-light: #eef2ff;
+      --accent-hover: #4f46e5;
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --border: #e5e7eb;
+      --text: #111827;
+      --text-muted: #6b7280;
+      --text-light: #9ca3af;
+      --sidebar-width: 232px;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(0,0,0,0.07), 0 1px 2px rgba(0,0,0,0.04);
+      --shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    /* ─── ROLE SELECTOR ─────────────────────────────── */
+    #role-selector {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: linear-gradient(135deg, #f0f4ff 0%, #f5f5f7 50%, #f0fdf4 100%);
+    }
+    .rs-inner { text-align: center; max-width: 520px; padding: 40px 24px; width: 100%; }
+    .rs-logo { font-size: 38px; font-weight: 900; color: var(--accent); letter-spacing: -1.5px; margin-bottom: 4px; }
+    .rs-sub { color: var(--text-muted); font-size: 15px; margin-bottom: 52px; }
+    .rs-heading { font-size: 18px; font-weight: 700; color: var(--text); margin-bottom: 20px; }
+    .rs-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .rs-card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 16px;
+      padding: 36px 20px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      text-align: center;
+    }
+    .rs-card:hover { border-color: var(--accent); background: var(--accent-light); transform: translateY(-3px); box-shadow: var(--shadow-md); }
+    .rs-icon { font-size: 40px; margin-bottom: 14px; }
+    .rs-name { font-weight: 800; font-size: 16px; }
+    .rs-desc { font-size: 12.5px; color: var(--text-muted); margin-top: 5px; }
+
+    /* ─── APP LAYOUT ─────────────────────────────────── */
+    #app-layout { display: flex; min-height: 100vh; }
+
+    /* ─── SIDEBAR ────────────────────────────────────── */
+    #sidebar {
+      width: var(--sidebar-width);
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: fixed;
+      top: 0; left: 0; bottom: 0;
+      z-index: 100;
+      overflow-y: auto;
+    }
+    .sb-logo { padding: 20px 18px 16px; border-bottom: 1px solid var(--border); }
+    .sb-logo-text { font-size: 22px; font-weight: 900; color: var(--accent); letter-spacing: -0.8px; }
+    .sb-logo-sub { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+    .sb-section { padding: 14px 10px 0; }
+    .sb-label { font-size: 10px; font-weight: 700; color: var(--text-light); text-transform: uppercase; letter-spacing: 0.8px; padding: 0 8px; margin-bottom: 4px; }
+    .nav-item {
+      display: flex; align-items: center; gap: 9px;
+      padding: 9px 10px; border-radius: 8px;
+      cursor: pointer; color: var(--text-muted);
+      font-size: 13.5px; font-weight: 500;
+      transition: all 0.12s ease;
+      margin-bottom: 1px; user-select: none;
+    }
+    .nav-item:hover { background: var(--bg); color: var(--text); }
+    .nav-item.active { background: var(--accent-light); color: var(--accent); font-weight: 600; }
+    .nav-item .ni { font-size: 16px; width: 20px; text-align: center; flex-shrink: 0; }
+    .sb-footer { margin-top: auto; padding: 14px; border-top: 1px solid var(--border); }
+    .sb-user { display: flex; align-items: center; gap: 10px; padding: 10px 10px; background: var(--bg); border-radius: 8px; }
+    .sb-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: white; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; flex-shrink: 0; }
+    .sb-user-name { font-weight: 600; font-size: 13px; }
+    .sb-user-role { font-size: 11px; color: var(--text-muted); }
+    .switch-btn { margin-top: 10px; width: 100%; padding: 7px; background: none; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; color: var(--text-muted); cursor: pointer; font-family: inherit; transition: all 0.12s; }
+    .switch-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-light); }
+
+    /* ─── MAIN ───────────────────────────────────────── */
+    #main { margin-left: var(--sidebar-width); flex: 1; display: flex; flex-direction: column; min-height: 100vh; }
+    #top-bar {
+      height: 58px; background: var(--surface); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; padding: 0 28px;
+      position: sticky; top: 0; z-index: 50; gap: 12px;
+    }
+    .tb-title { font-size: 15px; font-weight: 700; flex: 1; }
+    #content-area { padding: 28px; flex: 1; }
+
+    /* ─── BUTTONS ────────────────────────────────────── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 8px 16px; border-radius: 8px;
+      font-size: 13.5px; font-weight: 600;
+      cursor: pointer; border: none;
+      transition: all 0.14s ease; text-decoration: none;
+      white-space: nowrap; font-family: inherit;
+    }
+    .btn-primary { background: var(--accent); color: white; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: var(--border); }
+    .btn-ghost { background: transparent; color: var(--text-muted); border: 1px solid transparent; }
+    .btn-ghost:hover { background: var(--bg); border-color: var(--border); color: var(--text); }
+    .btn-sm { padding: 5px 12px; font-size: 12.5px; border-radius: 7px; }
+    .btn-success { background: #d1fae5; color: #059669; }
+    .btn-success:hover { background: #a7f3d0; }
+    .btn-danger-outline { background: transparent; color: #dc2626; border: 1px solid #fca5a5; }
+    .btn-danger-outline:hover { background: #fee2e2; }
+
+    /* ─── CARDS ──────────────────────────────────────── */
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
+    .card-title { font-size: 14px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+    .card-title-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .card-title-text { font-size: 14px; font-weight: 700; }
+
+    /* ─── TAGS ───────────────────────────────────────── */
+    .tag { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.1px; }
+    .tag-quiz { background: #fef3c7; color: #92400e; }
+    .tag-review { background: #dbeafe; color: #1e40af; }
+    .tag-qa { background: #f3e8ff; color: #6b21a8; }
+    .tag-general { background: #d1fae5; color: #065f46; }
+
+    /* ─── STAT CARDS ─────────────────────────────────── */
+    .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px; }
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+    .stat-val { font-size: 30px; font-weight: 900; color: var(--text); line-height: 1; margin-bottom: 3px; }
+    .stat-lbl { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+
+    /* ─── SESSION CARD ───────────────────────────────── */
+    .sessions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+    .session-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px;
+      box-shadow: var(--shadow); transition: all 0.15s ease; cursor: pointer;
+    }
+    .session-card:hover { border-color: var(--accent); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+    .sc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .sc-title { font-size: 15px; font-weight: 700; line-height: 1.3; }
+    .sc-meta { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+    .meta-row { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12.5px; }
+    .sc-desc { font-size: 13px; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px; }
+    .sc-footer { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--border); }
+    .rsvp-count { font-size: 12.5px; color: var(--text-muted); display: flex; align-items: center; gap: 5px; }
+    .rsvp-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      cursor: pointer; border: none; transition: all 0.14s ease; font-family: inherit;
+    }
+    .rsvp-going { background: var(--accent); color: white; }
+    .rsvp-going:hover { background: var(--accent-hover); }
+    .rsvp-notgoing { background: var(--bg); color: var(--text-muted); border: 1px solid var(--border); }
+    .rsvp-notgoing:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-light); }
+    .past-badge { display: inline-flex; align-items: center; gap: 5px; background: #d1fae5; color: #065f46; padding: 3px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 600; }
+    .past-badge-grey { background: #f3f4f6; color: var(--text-muted); }
+
+    /* ─── RSVP LIST ──────────────────────────────────── */
+    .rsvp-list { display: flex; flex-direction: column; gap: 7px; }
+    .rsvp-item { display: flex; align-items: center; gap: 11px; padding: 9px 12px; background: var(--bg); border-radius: 8px; }
+    .rsvp-av { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-light); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; flex-shrink: 0; }
+    .rsvp-name { font-weight: 500; font-size: 13.5px; flex: 1; }
+    .rsvp-ok { font-size: 12px; color: #059669; font-weight: 600; }
+
+    /* ─── FORMS ──────────────────────────────────────── */
+    .form-group { margin-bottom: 18px; }
+    .form-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .form-hint { font-size: 11.5px; color: var(--text-muted); margin-top: 4px; }
+    .form-input, .form-select, .form-textarea {
+      width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+      font-size: 13.5px; color: var(--text); background: var(--surface); outline: none;
+      transition: border-color 0.14s; font-family: inherit;
+    }
+    .form-input:focus, .form-select:focus, .form-textarea:focus {
+      border-color: var(--accent); box-shadow: 0 0 0 3px rgba(99,102,241,0.1);
+    }
+    .form-textarea { resize: vertical; min-height: 80px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .form-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+    .tag-picker { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tag-option {
+      padding: 6px 14px; border-radius: 20px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; border: 2px solid transparent; transition: all 0.12s; user-select: none;
+    }
+    .tag-option.selected { border-color: var(--accent); }
+
+    /* ─── AGENDA BUILDER ─────────────────────────────── */
+    .agenda-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; min-height: 40px; }
+    .agenda-item {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      cursor: default; transition: all 0.1s ease; user-select: none;
+    }
+    .agenda-item.dragging { opacity: 0.35; box-shadow: var(--shadow-md); }
+    .agenda-item.drag-over { border-color: var(--accent); background: var(--accent-light); }
+    .drag-handle { color: var(--text-light); font-size: 15px; cursor: grab; padding: 2px; }
+    .drag-handle:active { cursor: grabbing; }
+    .agenda-item-text { flex: 1; font-size: 13.5px; font-weight: 500; }
+    .agenda-item-dur { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+    .agenda-remove { background: none; border: none; color: var(--text-light); cursor: pointer; font-size: 17px; line-height: 1; padding: 2px 4px; border-radius: 4px; transition: all 0.1s; }
+    .agenda-remove:hover { color: #dc2626; background: #fee2e2; }
+    .add-agenda-row { display: flex; gap: 8px; align-items: center; }
+
+    /* ─── DETAIL PAGE ────────────────────────────────── */
+    .detail-hero { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 28px; margin-bottom: 20px; box-shadow: var(--shadow); }
+    .detail-hero-tag { margin-bottom: 12px; }
+    .detail-title { font-size: 26px; font-weight: 900; line-height: 1.2; margin-bottom: 6px; }
+    .detail-course { font-size: 13px; color: var(--accent); font-weight: 600; margin-bottom: 18px; }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 18px; }
+    .detail-meta-item { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--text-muted); }
+    .detail-grid { display: grid; grid-template-columns: 1fr 360px; gap: 20px; align-items: start; }
+
+    /* ─── COUNTDOWN ──────────────────────────────────── */
+    .countdown-box {
+      background: var(--accent-light); border: 1px solid #c7d2fe;
+      border-radius: 12px; padding: 18px 20px; margin-top: 20px;
+    }
+    .countdown-label { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }
+    .countdown-units { display: flex; gap: 14px; align-items: flex-end; }
+    .cu { text-align: center; }
+    .cu-num { font-size: 30px; font-weight: 900; color: var(--accent); line-height: 1; }
+    .cu-lbl { font-size: 10px; color: var(--accent); font-weight: 600; text-transform: uppercase; margin-top: 2px; }
+    .cu-sep { font-size: 26px; font-weight: 800; color: #a5b4fc; margin-bottom: 4px; }
+
+    /* ─── AGENDA VIEW ────────────────────────────────── */
+    .agenda-view-item { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .agenda-view-item:last-child { border-bottom: none; }
+    .agenda-num { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-light); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; flex-shrink: 0; margin-top: 1px; }
+    .agenda-view-text { font-size: 13.5px; font-weight: 500; }
+    .agenda-view-dur { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    /* ─── MATERIALS ──────────────────────────────────── */
+    .material-link {
+      display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      margin-bottom: 8px; text-decoration: none; color: var(--accent);
+      font-size: 13.5px; font-weight: 500; transition: all 0.12s; cursor: pointer;
+    }
+    .material-link:hover { background: var(--accent-light); border-color: var(--accent); }
+
+    /* ─── NOTEPAD ────────────────────────────────────── */
+    .notepad-area {
+      width: 100%; min-height: 180px; padding: 14px;
+      border: 1px solid var(--border); border-radius: 10px;
+      font-family: inherit; font-size: 13.5px; color: var(--text);
+      background: var(--surface); resize: vertical; outline: none; line-height: 1.7;
+      transition: border-color 0.14s;
+    }
+    .notepad-area:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(99,102,241,0.1); }
+    .notepad-saved { font-size: 11.5px; color: #059669; font-weight: 500; opacity: 0; transition: opacity 0.3s; }
+    .notepad-saved.show { opacity: 1; }
+
+    /* ─── UPLOAD ZONE ────────────────────────────────── */
+    .upload-zone {
+      border: 2px dashed var(--border); border-radius: 10px;
+      padding: 22px; text-align: center; color: var(--text-muted);
+      font-size: 13px; cursor: pointer; transition: all 0.14s;
+    }
+    .upload-zone:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-light); }
+
+    /* ─── MATERIALS INPUT ROWS ───────────────────────── */
+    .mat-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .mat-row .form-input { flex: 1; }
+    .mat-remove { background: none; border: none; color: var(--text-light); font-size: 18px; cursor: pointer; padding: 4px; border-radius: 4px; transition: all 0.1s; font-family: inherit; }
+    .mat-remove:hover { color: #dc2626; background: #fee2e2; }
+
+    /* ─── MODAL ──────────────────────────────────────── */
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 200; backdrop-filter: blur(2px);
+    }
+    .modal {
+      background: var(--surface); border-radius: 16px; padding: 28px;
+      width: 100%; max-width: 540px; max-height: 90vh; overflow-y: auto;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.15);
+    }
+    .modal-title { font-size: 18px; font-weight: 800; margin-bottom: 4px; }
+    .modal-sub { font-size: 13px; color: var(--text-muted); margin-bottom: 22px; }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 24px; }
+
+    /* ─── TOAST ──────────────────────────────────────── */
+    .toast {
+      position: fixed; bottom: 24px; right: 24px;
+      background: #1f2937; color: white; padding: 12px 18px;
+      border-radius: 10px; font-size: 13.5px; font-weight: 500;
+      z-index: 999; display: flex; align-items: center; gap: 8px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+      transform: translateY(80px); opacity: 0;
+      transition: all 0.3s cubic-bezier(0.34,1.56,0.64,1);
+      pointer-events: none;
+    }
+    .toast.show { transform: translateY(0); opacity: 1; }
+
+    /* ─── MISC ───────────────────────────────────────── */
+    .divider { height: 1px; background: var(--border); margin: 20px 0; }
+    .page-header { margin-bottom: 24px; }
+    .page-header h1 { font-size: 22px; font-weight: 900; margin-bottom: 3px; }
+    .page-header p { font-size: 13.5px; color: var(--text-muted); }
+    .section-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .section-label { font-size: 14px; font-weight: 700; }
+    .empty-state { text-align: center; padding: 52px 24px; color: var(--text-muted); }
+    .empty-icon { font-size: 48px; margin-bottom: 14px; }
+    .empty-title { font-weight: 700; font-size: 16px; color: var(--text); margin-bottom: 6px; }
+    .empty-desc { font-size: 13.5px; }
+    .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; }
+    .pill-green { background: #d1fae5; color: #065f46; }
+    .pill-blue { background: #dbeafe; color: #1d4ed8; }
+    .pill-grey { background: #f3f4f6; color: var(--text-muted); }
+    .two-col { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
+    .back-btn { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text-muted); cursor: pointer; padding: 6px 0; margin-bottom: 16px; background: none; border: none; font-family: inherit; }
+    .back-btn:hover { color: var(--accent); }
+    .recap-box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 18px 20px; }
+    .recap-box p { font-size: 13.5px; color: #166534; line-height: 1.6; }
+    .complete-banner { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+    .complete-banner-text { font-size: 13.5px; font-weight: 600; color: #166534; }
+
+    /* ─── MOBILE ─────────────────────────────────────── */
+    @media (max-width: 768px) {
+      #sidebar { width: 100%; height: 60px; bottom: 0; top: auto; flex-direction: row; border-right: none; border-top: 1px solid var(--border); overflow: hidden; }
+      .sb-logo, .sb-footer, .sb-label { display: none; }
+      .sb-section { display: flex; padding: 0; flex: 1; justify-content: space-around; align-items: stretch; }
+      .nav-item { flex-direction: column; gap: 2px; padding: 8px 6px; font-size: 9.5px; border-radius: 0; margin: 0; flex: 1; justify-content: center; }
+      .nav-item .ni { font-size: 20px; width: auto; }
+      #main { margin-left: 0; padding-bottom: 60px; }
+      #content-area { padding: 16px; }
+      .stat-row { grid-template-columns: repeat(3,1fr); }
+      .detail-grid, .two-col { grid-template-columns: 1fr; }
+      .sessions-grid { grid-template-columns: 1fr; }
+      .form-row, .form-row-3 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ─── ROLE SELECTOR ───────────────────────────────────── -->
+<div id="role-selector">
+  <div class="rs-inner">
+    <div class="rs-logo">Sync</div>
+    <div class="rs-sub">In-person session coordination for your courses</div>
+    <div class="rs-heading">Who are you joining as?</div>
+    <div class="rs-cards">
+      <div class="rs-card" onclick="enterApp('moderator')">
+        <div class="rs-icon">🎓</div>
+        <div class="rs-name">Moderator / TA</div>
+        <div class="rs-desc">Schedule sessions, manage RSVPs, post materials</div>
+      </div>
+      <div class="rs-card" onclick="enterApp('student')">
+        <div class="rs-icon">📚</div>
+        <div class="rs-name">Student</div>
+        <div class="rs-desc">Browse sessions, RSVP, view agendas & materials</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ─── APP LAYOUT ──────────────────────────────────────── -->
+<div id="app-layout" style="display:none">
+  <nav id="sidebar">
+    <div class="sb-logo">
+      <div class="sb-logo-text">Sync</div>
+      <div class="sb-logo-sub">Session Coordination</div>
+    </div>
+    <div id="sb-nav" class="sb-section"></div>
+    <div class="sb-footer">
+      <div class="sb-user">
+        <div class="sb-avatar" id="sb-av"></div>
+        <div>
+          <div class="sb-user-name" id="sb-name"></div>
+          <div class="sb-user-role" id="sb-role-lbl"></div>
+        </div>
+      </div>
+      <button class="switch-btn" onclick="switchRole()">↩ Switch Role</button>
+    </div>
+  </nav>
+
+  <div id="main">
+    <div id="top-bar">
+      <span class="tb-title" id="tb-title">Dashboard</span>
+      <div id="tb-actions"></div>
+    </div>
+    <div id="content-area"></div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════════════════
+let role = 'student';
+let currentView = 'dashboard';
+let selectedSessionId = null;
+let countdownInterval = null;
+
+// RSVP state: Set of session IDs the student has RSVP'd to
+const studentRsvps = new Set([1]);
+
+// Student notepad: sessionId -> text
+const studentNotes = {};
+
+// New sessions created by mod
+const newSessions = [];
+
+// Recap post state (sessionId -> recap obj)
+const recapOverrides = {};
+
+// Mark complete state
+const completedSessions = new Set([3]);
+
+// ─── MOCK DATA ──────────────────────────────────────────────
+const sessions = [
+  {
+    id: 1,
+    title: "Midterm 2 Q&A + Quiz Prep",
+    course: "COMM 101 – Business Fundamentals",
+    date: new Date('2026-03-15T14:00:00'),
+    location: "Sauder School of Business, Room 210",
+    address: "2053 Main Mall, Vancouver, BC",
+    type: "Quiz Prep",
+    description: "Come ready with your toughest questions! We'll work through Module 3 concepts and practice quiz-style problems together before the midterm.",
+    agenda: [
+      { id: 1, text: "Welcome & housekeeping", duration: "5 min" },
+      { id: 2, text: "Review Module 3 — Market Segmentation", duration: "20 min" },
+      { id: 3, text: "Practice quiz questions (live)", duration: "15 min" },
+      { id: 4, text: "Stakeholder analysis deep dive", duration: "10 min" },
+      { id: 5, text: "Open Q&A", duration: "10 min" }
+    ],
+    materials: [
+      { label: "Module 3 Slides (Week 7–8)", url: "#" },
+      { label: "Practice Quiz PDF", url: "#" },
+      { label: "Stakeholder Matrix Template", url: "#" }
+    ],
+    rsvps: [
+      { name: "Alex Chen", initials: "AC" },
+      { name: "Jordan Park", initials: "JP" },
+      { name: "Maya Singh", initials: "MS" },
+      { name: "Tyler Brooks", initials: "TB" }
+    ],
+    status: 'upcoming'
+  },
+  {
+    id: 2,
+    title: "Review Session: Memory & Cognition",
+    course: "PSYC 200 – Intro to Psychology",
+    date: new Date('2026-03-18T10:00:00'),
+    location: "Kenny Building, Room 2510",
+    address: "2136 West Mall, Vancouver, BC",
+    type: "Review Session",
+    description: "Deep dive into memory systems, cognitive load theory, and study strategies. Key prep for Unit 3 exam — bring your notes.",
+    agenda: [
+      { id: 1, text: "Recap: Types of Memory (sensory, short-term, long-term)", duration: "10 min" },
+      { id: 2, text: "Cognitive Load Theory — common exam pitfalls", duration: "20 min" },
+      { id: 3, text: "Case study walkthroughs", duration: "15 min" },
+      { id: 4, text: "Open Q&A", duration: "15 min" }
+    ],
+    materials: [
+      { label: "Memory Systems Overview Notes", url: "#" },
+      { label: "Unit 3 Study Guide", url: "#" }
+    ],
+    rsvps: [
+      { name: "Priya Nair", initials: "PN" },
+      { name: "James Wu", initials: "JW" },
+      { name: "Sara Olsen", initials: "SO" }
+    ],
+    status: 'upcoming'
+  },
+  {
+    id: 3,
+    title: "Week 4 General Meetup",
+    course: "COMM 101 – Business Fundamentals",
+    date: new Date('2026-02-20T15:00:00'),
+    location: "Sauder School of Business, Room 110",
+    address: "2053 Main Mall, Vancouver, BC",
+    type: "General Meetup",
+    description: "Week 4 check-in — group discussion and Q&A.",
+    agenda: [
+      { id: 1, text: "Group discussion — Week 4 themes", duration: "30 min" },
+      { id: 2, text: "Q&A", duration: "15 min" }
+    ],
+    materials: [],
+    rsvps: [
+      { name: "Alex Chen", initials: "AC" },
+      { name: "Maya Singh", initials: "MS" }
+    ],
+    status: 'completed',
+    recap: {
+      text: "Great turnout! We covered Week 4 core concepts including stakeholder analysis and market segmentation strategies. Key takeaways and a summary of discussion points are linked below.",
+      link: "#"
+    }
+  }
+];
+
+function getAllSessions() {
+  return [...sessions, ...newSessions];
+}
+
+function getSessionById(id) {
+  return getAllSessions().find(s => s.id === id);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  NAVIGATION
+// ═══════════════════════════════════════════════════════════
+const modNavItems = [
+  { id: 'dashboard', icon: '⬛', label: 'Dashboard' },
+  { id: 'upcoming', icon: '📅', label: 'Upcoming Sessions' },
+  { id: 'past', icon: '🗂', label: 'Past Sessions' },
+  { id: 'create', icon: '＋', label: 'Schedule Session' }
+];
+const studentNavItems = [
+  { id: 'dashboard', icon: '⬛', label: 'Dashboard' },
+  { id: 'upcoming', icon: '📅', label: 'Upcoming Sessions' },
+  { id: 'past', icon: '🗂', label: 'Past Sessions' },
+  { id: 'questions', icon: '💬', label: 'My Questions' }
+];
+
+function enterApp(r) {
+  role = r;
+  document.getElementById('role-selector').style.display = 'none';
+  document.getElementById('app-layout').style.display = 'flex';
+  buildSidebar();
+  navigate('dashboard');
+}
+
+function switchRole() {
+  document.getElementById('app-layout').style.display = 'none';
+  document.getElementById('role-selector').style.display = 'flex';
+  selectedSessionId = null;
+  clearInterval(countdownInterval);
+}
+
+function buildSidebar() {
+  const items = role === 'moderator' ? modNavItems : studentNavItems;
+  const nav = document.getElementById('sb-nav');
+  nav.innerHTML = items.map(item => `
+    <div class="nav-item ${currentView === item.id ? 'active' : ''}" onclick="navigate('${item.id}')" data-view="${item.id}">
+      <span class="ni">${item.icon}</span>
+      <span>${item.label}</span>
+    </div>
+  `).join('');
+
+  const av = document.getElementById('sb-av');
+  const nm = document.getElementById('sb-name');
+  const rl = document.getElementById('sb-role-lbl');
+  if (role === 'moderator') {
+    av.textContent = 'TC'; nm.textContent = 'Taylor Chen'; rl.textContent = 'Moderator / TA';
+  } else {
+    av.textContent = 'AC'; nm.textContent = 'Alex Chen'; rl.textContent = 'Student';
+  }
+}
+
+function navigate(view, sessionId = null) {
+  clearInterval(countdownInterval);
+  currentView = view;
+  selectedSessionId = sessionId;
+
+  // Update active nav
+  document.querySelectorAll('.nav-item').forEach(el => {
+    el.classList.toggle('active', el.dataset.view === view);
+  });
+
+  const titles = {
+    dashboard: 'Dashboard',
+    upcoming: 'Upcoming Sessions',
+    past: 'Past Sessions',
+    questions: 'My Questions',
+    create: 'Schedule a Session',
+    'session-detail': 'Session Detail',
+    'session-manage': 'Manage Session'
+  };
+  document.getElementById('tb-title').textContent = titles[view] || view;
+  document.getElementById('tb-actions').innerHTML = '';
+
+  const area = document.getElementById('content-area');
+  if (role === 'moderator') renderMod(view, area);
+  else renderStudent(view, area);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  MOD VIEWS
+// ═══════════════════════════════════════════════════════════
+function renderMod(view, el) {
+  if (view === 'dashboard') renderModDashboard(el);
+  else if (view === 'upcoming') renderModUpcoming(el);
+  else if (view === 'past') renderModPast(el);
+  else if (view === 'create') renderCreateSession(el);
+  else if (view === 'session-manage') renderModManage(el);
+  else renderModDashboard(el);
+}
+
+function renderModDashboard(el) {
+  const all = getAllSessions();
+  const upcoming = all.filter(s => s.status === 'upcoming');
+  const past = all.filter(s => s.status === 'completed');
+  const totalRsvps = upcoming.reduce((a, s) => a + s.rsvps.length, 0);
+
+  document.getElementById('tb-actions').innerHTML = `
+    <button class="btn btn-primary btn-sm" onclick="navigate('create')">＋ Schedule Session</button>
+  `;
+
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>Welcome back, Taylor 👋</h1>
+      <p>Here's what's happening across your sessions this week.</p>
+    </div>
+
+    <div class="stat-row">
+      <div class="stat-card">
+        <div class="stat-val">${upcoming.length}</div>
+        <div class="stat-lbl">Upcoming Sessions</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">${totalRsvps}</div>
+        <div class="stat-lbl">Total RSVPs</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">2</div>
+        <div class="stat-lbl">Active Courses</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div>
+        <div class="section-row">
+          <span class="section-label">Upcoming Sessions</span>
+          <button class="btn btn-ghost btn-sm" onclick="navigate('upcoming')">View all →</button>
+        </div>
+        ${upcoming.map(s => modSessionCard(s)).join('')}
+        ${upcoming.length === 0 ? `<div class="empty-state"><div class="empty-icon">📅</div><div class="empty-title">No upcoming sessions</div><div class="empty-desc">Schedule one to get started.</div></div>` : ''}
+      </div>
+      <div>
+        ${modRsvpPanel(upcoming)}
+      </div>
+    </div>
+  `;
+}
+
+function modSessionCard(s) {
+  const tag = tagHTML(s.type);
+  const dt = formatDate(s.date);
+  return `
+    <div class="session-card" style="margin-bottom:12px" onclick="navigate('session-manage',${s.id})">
+      <div class="sc-top">
+        <span class="sc-title">${s.title}</span>
+        ${tag}
+      </div>
+      <div class="sc-meta">
+        <div class="meta-row">📅 ${dt.day}</div>
+        <div class="meta-row">🕐 ${dt.time}</div>
+        <div class="meta-row">📍 ${s.location}</div>
+        <div class="meta-row">📖 ${s.course}</div>
+      </div>
+      <div class="sc-footer">
+        <span class="rsvp-count">👤 ${s.rsvps.length} going</span>
+        <span class="btn btn-secondary btn-sm">Manage →</span>
+      </div>
+    </div>
+  `;
+}
+
+function modRsvpPanel(upcoming) {
+  if (upcoming.length === 0) return '';
+  const s = upcoming[0];
+  return `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-title-row">
+        <span class="card-title-text">RSVPs — ${s.title}</span>
+        <span class="pill pill-blue">${s.rsvps.length} going</span>
+      </div>
+      <div class="rsvp-list">
+        ${s.rsvps.map(r => `
+          <div class="rsvp-item">
+            <div class="rsvp-av">${r.initials}</div>
+            <span class="rsvp-name">${r.name}</span>
+            <span class="rsvp-ok">✓ Going</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+    ${upcoming[1] ? `
+    <div class="card">
+      <div class="card-title-row">
+        <span class="card-title-text">RSVPs — ${upcoming[1].title}</span>
+        <span class="pill pill-blue">${upcoming[1].rsvps.length} going</span>
+      </div>
+      <div class="rsvp-list">
+        ${upcoming[1].rsvps.map(r => `
+          <div class="rsvp-item">
+            <div class="rsvp-av">${r.initials}</div>
+            <span class="rsvp-name">${r.name}</span>
+            <span class="rsvp-ok">✓ Going</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>` : ''}
+  `;
+}
+
+function renderModUpcoming(el) {
+  const upcoming = getAllSessions().filter(s => s.status === 'upcoming');
+  document.getElementById('tb-actions').innerHTML = `
+    <button class="btn btn-primary btn-sm" onclick="navigate('create')">＋ Schedule Session</button>
+  `;
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>Upcoming Sessions</h1>
+      <p>All scheduled sessions across your courses.</p>
+    </div>
+    <div class="sessions-grid">
+      ${upcoming.map(s => modSessionCardFull(s)).join('')}
+    </div>
+    ${upcoming.length === 0 ? `<div class="empty-state"><div class="empty-icon">📅</div><div class="empty-title">No upcoming sessions</div><div class="empty-desc">Schedule one from the sidebar.</div></div>` : ''}
+  `;
+}
+
+function modSessionCardFull(s) {
+  const tag = tagHTML(s.type);
+  const dt = formatDate(s.date);
+  return `
+    <div class="session-card" onclick="navigate('session-manage',${s.id})">
+      <div class="sc-top"><span class="sc-title">${s.title}</span>${tag}</div>
+      <div class="sc-meta">
+        <div class="meta-row">📅 ${dt.day}</div>
+        <div class="meta-row">🕐 ${dt.time}</div>
+        <div class="meta-row">📍 ${s.location}</div>
+        <div class="meta-row">📖 ${s.course}</div>
+      </div>
+      <div class="sc-desc">${s.description}</div>
+      <div class="sc-footer">
+        <span class="rsvp-count">👤 ${s.rsvps.length} going</span>
+        <span class="btn btn-secondary btn-sm">Manage →</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderModPast(el) {
+  const past = getAllSessions().filter(s => s.status === 'completed');
+  el.innerHTML = `
+    <div class="page-header"><h1>Past Sessions</h1><p>Completed sessions and recaps.</p></div>
+    <div class="sessions-grid">
+      ${past.map(s => {
+        const recap = recapOverrides[s.id] || s.recap;
+        const tag = tagHTML(s.type);
+        const dt = formatDate(s.date);
+        return `
+          <div class="session-card" onclick="navigate('session-manage',${s.id})">
+            <div class="sc-top"><span class="sc-title">${s.title}</span>${tag}</div>
+            <div class="sc-meta">
+              <div class="meta-row">📅 ${dt.day}</div>
+              <div class="meta-row">📍 ${s.location}</div>
+              <div class="meta-row">📖 ${s.course}</div>
+            </div>
+            <div class="sc-footer">
+              <span class="rsvp-count">👤 ${s.rsvps.length} attended</span>
+              ${recap ? `<span class="past-badge">✓ Recap posted</span>` : `<span class="past-badge past-badge-grey">No recap yet</span>`}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+    ${past.length === 0 ? `<div class="empty-state"><div class="empty-icon">🗂</div><div class="empty-title">No past sessions yet</div></div>` : ''}
+  `;
+}
+
+// ─── MANAGE SESSION (MOD) ─────────────────────────────────
+function renderModManage(el) {
+  const s = getSessionById(selectedSessionId);
+  if (!s) { navigate('dashboard'); return; }
+  const dt = formatDate(s.date);
+  const tag = tagHTML(s.type);
+  const recap = recapOverrides[s.id] || s.recap;
+  const isPast = s.status === 'completed';
+
+  el.innerHTML = `
+    <button class="back-btn" onclick="navigate('${isPast ? 'past' : 'upcoming'}')">← Back to ${isPast ? 'Past' : 'Upcoming'} Sessions</button>
+
+    ${!isPast ? `
+    <div class="complete-banner">
+      <span class="complete-banner-text">✓ Mark this session as complete once it's finished</span>
+      <button class="btn btn-success btn-sm" onclick="markComplete(${s.id})">Mark Complete</button>
+    </div>
+    ` : ''}
+
+    <div class="detail-hero">
+      <div class="detail-hero-tag">${tag} ${isPast ? `<span class="past-badge" style="margin-left:8px">✓ Completed</span>` : ''}</div>
+      <div class="detail-title">${s.title}</div>
+      <div class="detail-course">${s.course}</div>
+      <div class="detail-meta">
+        <div class="detail-meta-item">📅 ${dt.day}</div>
+        <div class="detail-meta-item">🕐 ${dt.time}</div>
+        <div class="detail-meta-item">📍 ${s.location}</div>
+        <div class="detail-meta-item">🏢 ${s.address}</div>
+      </div>
+      <p style="margin-top:14px; font-size:13.5px; color:var(--text-muted); line-height:1.6">${s.description}</p>
+    </div>
+
+    <div class="detail-grid">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title-row">
+            <span class="card-title-text">📋 Session Agenda</span>
+            <span class="pill pill-grey">${s.agenda.length} items</span>
+          </div>
+          ${s.agenda.map((item, i) => `
+            <div class="agenda-view-item">
+              <div class="agenda-num">${i+1}</div>
+              <div>
+                <div class="agenda-view-text">${item.text}</div>
+                <div class="agenda-view-dur">${item.duration}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+
+        ${isPast ? `
+        <div class="card">
+          <div class="card-title-row">
+            <span class="card-title-text">📝 Post-Session Recap</span>
+          </div>
+          ${recap ? `
+            <div class="recap-box" style="margin-bottom:14px">
+              <p>${recap.text}</p>
+              ${recap.link ? `<a href="#" class="material-link" style="margin-top:12px">🔗 View recap notes</a>` : ''}
+            </div>
+            <button class="btn btn-secondary btn-sm" onclick="openRecapModal(${s.id})">Edit Recap</button>
+          ` : `
+            <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:14px">No recap posted yet. Add a summary for students.</p>
+            <button class="btn btn-primary btn-sm" onclick="openRecapModal(${s.id})">＋ Post Recap</button>
+          `}
+        </div>
+        ` : ''}
+      </div>
+
+      <div>
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-title-row">
+            <span class="card-title-text">👥 RSVPs</span>
+            <span class="pill pill-blue">${s.rsvps.length}</span>
+          </div>
+          <div class="rsvp-list">
+            ${s.rsvps.map(r => `
+              <div class="rsvp-item">
+                <div class="rsvp-av">${r.initials}</div>
+                <span class="rsvp-name">${r.name}</span>
+                <span class="rsvp-ok">✓ Going</span>
+              </div>
+            `).join('')}
+          </div>
+          ${s.rsvps.length === 0 ? `<p style="font-size:13px;color:var(--text-muted)">No RSVPs yet.</p>` : ''}
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <span class="card-title-text">📎 Pre-Session Materials</span>
+          </div>
+          ${s.materials.map(m => `
+            <a class="material-link" href="#">📄 ${m.label}</a>
+          `).join('')}
+          ${s.materials.length === 0 ? `<p style="font-size:13px;color:var(--text-muted)">No materials posted.</p>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function markComplete(id) {
+  const s = getSessionById(id);
+  if (s) {
+    s.status = 'completed';
+    completedSessions.add(id);
+    showToast('✓ Session marked as complete');
+    navigate('session-manage', id);
+  }
+}
+
+let recapTargetId = null;
+function openRecapModal(id) {
+  recapTargetId = id;
+  const s = getSessionById(id);
+  const recap = recapOverrides[id] || s.recap;
+  const existing = recap ? recap.text : '';
+  const existingLink = recap ? (recap.link || '') : '';
+
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay';
+  modal.id = 'recap-modal';
+  modal.innerHTML = `
+    <div class="modal">
+      <div class="modal-title">Post Session Recap</div>
+      <div class="modal-sub">Students will see this after the session.</div>
+      <div class="form-group">
+        <label class="form-label">Recap Summary</label>
+        <textarea class="form-textarea" id="recap-text" style="min-height:120px" placeholder="Summarize what was covered, key takeaways...">${existing}</textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Link to Notes (optional)</label>
+        <input class="form-input" id="recap-link" placeholder="https://..." value="${existingLink === '#' ? '' : existingLink}">
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" onclick="closeModal('recap-modal')">Cancel</button>
+        <button class="btn btn-primary" onclick="saveRecap()">Save Recap</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+function saveRecap() {
+  const text = document.getElementById('recap-text').value.trim();
+  const link = document.getElementById('recap-link').value.trim();
+  if (!text) { showToast('⚠ Please add a summary'); return; }
+  recapOverrides[recapTargetId] = { text, link: link || null };
+  closeModal('recap-modal');
+  showToast('✓ Recap posted!');
+  navigate('session-manage', recapTargetId);
+}
+
+// ─── CREATE SESSION ───────────────────────────────────────
+let buildAgenda = [
+  { id: 1, text: 'Welcome & introductions', duration: '5 min' },
+  { id: 2, text: 'Review key concepts', duration: '20 min' },
+  { id: 3, text: 'Open Q&A', duration: '15 min' }
+];
+let buildMaterials = [{ label: '', url: '' }];
+let selectedTag = 'Review Session';
+let dragSrcIdx = null;
+
+function renderCreateSession(el) {
+  document.getElementById('tb-actions').innerHTML = '';
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>Schedule a Session</h1>
+      <p>Set up an in-person meetup for your students.</p>
+    </div>
+    <div class="two-col" style="align-items:start">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title">📋 Session Details</div>
+          <div class="form-group">
+            <label class="form-label">Session Title</label>
+            <input class="form-input" id="f-title" placeholder="e.g. Midterm 2 Q&A + Quiz Prep">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Date</label>
+              <input class="form-input" id="f-date" type="date">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Time</label>
+              <input class="form-input" id="f-time" type="time">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Course</label>
+            <select class="form-select" id="f-course">
+              <option>COMM 101 – Business Fundamentals</option>
+              <option>PSYC 200 – Intro to Psychology</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Location</label>
+            <input class="form-input" id="f-loc" placeholder="e.g. Sauder School of Business, Room 210" style="margin-bottom:8px">
+            <input class="form-input" id="f-addr" placeholder="Street address">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Short Description</label>
+            <textarea class="form-textarea" id="f-desc" placeholder="What will students get out of this session?"></textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Session Type</label>
+            <div class="tag-picker" id="tag-picker">
+              ${['Review Session','Q&A','Quiz Prep','General Meetup'].map(t => `
+                <div class="tag-option ${tagClass(t)} ${t === selectedTag ? 'selected' : ''}" onclick="selectTag('${t}')">${t}</div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title-row">
+            <span class="card-title-text">📅 Session Agenda</span>
+            <span style="font-size:12px;color:var(--text-muted)">Drag to reorder</span>
+          </div>
+          <div class="agenda-list" id="agenda-build-list">
+            ${buildAgenda.map((item, i) => agendaBuildItem(item, i)).join('')}
+          </div>
+          <div class="add-agenda-row">
+            <input class="form-input" id="new-agenda-text" placeholder="Agenda item..." style="flex:2">
+            <input class="form-input" id="new-agenda-dur" placeholder="e.g. 10 min" style="flex:0.8">
+            <button class="btn btn-secondary btn-sm" onclick="addAgendaItem()">Add</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title">📎 Pre-Session Materials</div>
+          <div id="materials-list">
+            ${buildMaterials.map((m,i) => materialRow(m, i)).join('')}
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="addMaterialRow()" style="margin-top:4px">＋ Add material link</button>
+          <div class="divider"></div>
+          <div class="upload-zone" onclick="showToast('📎 File upload coming soon!')">
+            <div style="font-size:28px;margin-bottom:8px">📎</div>
+            <strong>Upload a file</strong> or drag and drop<br>
+            <span style="font-size:11.5px">PDF, DOCX, PPTX up to 20MB</span>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:10px">
+          <button class="btn btn-primary" onclick="submitSession()">Schedule Session</button>
+          <button class="btn btn-secondary" onclick="navigate('upcoming')">Cancel</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="card" style="position:sticky;top:76px">
+          <div class="card-title">💡 Tips for a great session</div>
+          <ul style="font-size:13px;color:var(--text-muted);line-height:1.8;padding-left:16px">
+            <li>Post materials 48h before</li>
+            <li>Keep agenda items to 5–7</li>
+            <li>End with open Q&A time</li>
+            <li>Include full address for navigation</li>
+            <li>Add a description students can share</li>
+          </ul>
+          <div class="divider"></div>
+          <div style="font-size:12.5px;color:var(--text-muted)">Students will receive a notification and can RSVP from the Upcoming Sessions feed.</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Wire up drag events
+  attachAgendaDragEvents();
+}
+
+function agendaBuildItem(item, i) {
+  return `
+    <div class="agenda-item" draggable="true" data-idx="${i}" id="ai-${item.id}">
+      <span class="drag-handle">⠿</span>
+      <span class="agenda-item-text">${item.text}</span>
+      <span class="agenda-item-dur">${item.duration}</span>
+      <button class="agenda-remove" onclick="removeAgendaItem(${item.id})">×</button>
+    </div>
+  `;
+}
+
+function materialRow(m, i) {
+  return `
+    <div class="mat-row" id="mat-row-${i}">
+      <input class="form-input" placeholder="Label (e.g. Lecture Notes)" value="${m.label}" oninput="buildMaterials[${i}].label=this.value">
+      <input class="form-input" placeholder="URL or link" value="${m.url}" oninput="buildMaterials[${i}].url=this.value">
+      <button class="mat-remove" onclick="removeMaterialRow(${i})">×</button>
+    </div>
+  `;
+}
+
+function selectTag(t) {
+  selectedTag = t;
+  document.querySelectorAll('.tag-option').forEach(el => {
+    el.classList.toggle('selected', el.textContent === t);
+  });
+}
+
+function addAgendaItem() {
+  const text = document.getElementById('new-agenda-text').value.trim();
+  const dur = document.getElementById('new-agenda-dur').value.trim();
+  if (!text) return;
+  const id = Date.now();
+  buildAgenda.push({ id, text, duration: dur || '—' });
+  document.getElementById('new-agenda-text').value = '';
+  document.getElementById('new-agenda-dur').value = '';
+  refreshAgendaList();
+}
+
+function removeAgendaItem(id) {
+  buildAgenda = buildAgenda.filter(a => a.id !== id);
+  refreshAgendaList();
+}
+
+function refreshAgendaList() {
+  const list = document.getElementById('agenda-build-list');
+  if (list) {
+    list.innerHTML = buildAgenda.map((item, i) => agendaBuildItem(item, i)).join('');
+    attachAgendaDragEvents();
+  }
+}
+
+function addMaterialRow() {
+  buildMaterials.push({ label: '', url: '' });
+  const list = document.getElementById('materials-list');
+  if (list) list.innerHTML = buildMaterials.map((m, i) => materialRow(m, i)).join('');
+}
+
+function removeMaterialRow(i) {
+  buildMaterials.splice(i, 1);
+  if (buildMaterials.length === 0) buildMaterials.push({ label: '', url: '' });
+  const list = document.getElementById('materials-list');
+  if (list) list.innerHTML = buildMaterials.map((m, i) => materialRow(m, i)).join('');
+}
+
+function attachAgendaDragEvents() {
+  const items = document.querySelectorAll('.agenda-item[draggable="true"]');
+  items.forEach(item => {
+    item.addEventListener('dragstart', e => {
+      dragSrcIdx = parseInt(item.dataset.idx);
+      item.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    item.addEventListener('dragend', () => item.classList.remove('dragging'));
+    item.addEventListener('dragover', e => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      item.classList.add('drag-over');
+    });
+    item.addEventListener('dragleave', () => item.classList.remove('drag-over'));
+    item.addEventListener('drop', e => {
+      e.preventDefault();
+      item.classList.remove('drag-over');
+      const targetIdx = parseInt(item.dataset.idx);
+      if (dragSrcIdx !== null && dragSrcIdx !== targetIdx) {
+        const moved = buildAgenda.splice(dragSrcIdx, 1)[0];
+        buildAgenda.splice(targetIdx, 0, moved);
+        refreshAgendaList();
+      }
+      dragSrcIdx = null;
+    });
+  });
+}
+
+function submitSession() {
+  const title = document.getElementById('f-title')?.value.trim();
+  const date = document.getElementById('f-date')?.value;
+  const time = document.getElementById('f-time')?.value;
+  const course = document.getElementById('f-course')?.value;
+  const loc = document.getElementById('f-loc')?.value.trim();
+  const addr = document.getElementById('f-addr')?.value.trim();
+  const desc = document.getElementById('f-desc')?.value.trim();
+
+  if (!title || !date || !time || !loc) {
+    showToast('⚠ Please fill in all required fields');
+    return;
+  }
+
+  const newSession = {
+    id: Date.now(),
+    title, course,
+    date: new Date(`${date}T${time}:00`),
+    location: loc,
+    address: addr || loc,
+    type: selectedTag,
+    description: desc || '',
+    agenda: [...buildAgenda],
+    materials: buildMaterials.filter(m => m.label).map(m => ({ label: m.label, url: m.url || '#' })),
+    rsvps: [],
+    status: 'upcoming'
+  };
+  newSessions.push(newSession);
+
+  // Reset form state
+  buildAgenda = [{ id: 1, text: 'Welcome & introductions', duration: '5 min' }, { id: 2, text: 'Open Q&A', duration: '15 min' }];
+  buildMaterials = [{ label: '', url: '' }];
+  selectedTag = 'Review Session';
+
+  showToast('🎉 Session scheduled successfully!');
+  navigate('upcoming');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  STUDENT VIEWS
+// ═══════════════════════════════════════════════════════════
+function renderStudent(view, el) {
+  if (view === 'dashboard') renderStudentDashboard(el);
+  else if (view === 'upcoming') renderStudentUpcoming(el);
+  else if (view === 'past') renderStudentPast(el);
+  else if (view === 'questions') renderStudentQuestions(el);
+  else if (view === 'session-detail') renderStudentDetail(el);
+  else renderStudentDashboard(el);
+}
+
+function renderStudentDashboard(el) {
+  const upcoming = getAllSessions().filter(s => s.status === 'upcoming').slice(0, 2);
+  const going = upcoming.filter(s => studentRsvps.has(s.id));
+
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>Hey, Alex 👋</h1>
+      <p>You have ${going.length} upcoming session${going.length !== 1 ? 's' : ''} you're going to.</p>
+    </div>
+
+    <div class="stat-row">
+      <div class="stat-card">
+        <div class="stat-val">${going.length}</div>
+        <div class="stat-lbl">Sessions I'm Attending</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">${getAllSessions().filter(s => s.status === 'upcoming').length}</div>
+        <div class="stat-lbl">Sessions Available</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val">2</div>
+        <div class="stat-lbl">Enrolled Courses</div>
+      </div>
+    </div>
+
+    <div class="section-row">
+      <span class="section-label">Upcoming Sessions</span>
+      <button class="btn btn-ghost btn-sm" onclick="navigate('upcoming')">View all →</button>
+    </div>
+    <div class="sessions-grid">
+      ${upcoming.map(s => studentSessionCard(s)).join('')}
+    </div>
+  `;
+}
+
+function renderStudentUpcoming(el) {
+  const upcoming = getAllSessions().filter(s => s.status === 'upcoming');
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>Upcoming Sessions</h1>
+      <p>In-person meetups for your enrolled courses.</p>
+    </div>
+    <div class="sessions-grid">
+      ${upcoming.map(s => studentSessionCard(s)).join('')}
+    </div>
+    ${upcoming.length === 0 ? `<div class="empty-state"><div class="empty-icon">📅</div><div class="empty-title">No upcoming sessions</div><div class="empty-desc">Check back soon — your TAs will post sessions here.</div></div>` : ''}
+  `;
+}
+
+function renderStudentPast(el) {
+  const past = getAllSessions().filter(s => s.status === 'completed');
+  el.innerHTML = `
+    <div class="page-header"><h1>Past Sessions</h1><p>Recaps and notes from previous meetups.</p></div>
+    <div class="sessions-grid">
+      ${past.map(s => {
+        const recap = recapOverrides[s.id] || s.recap;
+        const tag = tagHTML(s.type);
+        const dt = formatDate(s.date);
+        return `
+          <div class="session-card" onclick="navigate('session-detail', ${s.id})">
+            <div class="sc-top"><span class="sc-title">${s.title}</span>${tag}</div>
+            <div class="sc-meta">
+              <div class="meta-row">📅 ${dt.day}</div>
+              <div class="meta-row">📍 ${s.location}</div>
+              <div class="meta-row">📖 ${s.course}</div>
+            </div>
+            <div class="sc-footer">
+              <span></span>
+              ${recap ? `<span class="past-badge">✓ Recap Available</span>` : `<span class="past-badge past-badge-grey">No recap yet</span>`}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+    ${past.length === 0 ? `<div class="empty-state"><div class="empty-icon">🗂</div><div class="empty-title">No past sessions yet</div></div>` : ''}
+  `;
+}
+
+function studentSessionCard(s) {
+  const going = studentRsvps.has(s.id);
+  const tag = tagHTML(s.type);
+  const dt = formatDate(s.date);
+  return `
+    <div class="session-card" onclick="navigate('session-detail',${s.id})">
+      <div class="sc-top"><span class="sc-title">${s.title}</span>${tag}</div>
+      <div class="sc-meta">
+        <div class="meta-row">📅 ${dt.day}</div>
+        <div class="meta-row">🕐 ${dt.time}</div>
+        <div class="meta-row">📍 ${s.location}</div>
+        <div class="meta-row">📖 ${s.course}</div>
+      </div>
+      <div class="sc-desc">${s.description}</div>
+      <div class="sc-footer">
+        <span class="rsvp-count">👤 ${s.rsvps.length} going</span>
+        <button class="rsvp-btn ${going ? 'rsvp-going' : 'rsvp-notgoing'}" onclick="toggleRsvp(event,${s.id})">
+          ${going ? '✓ Going' : 'RSVP'}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function toggleRsvp(e, id) {
+  e.stopPropagation();
+  if (studentRsvps.has(id)) {
+    studentRsvps.delete(id);
+    showToast('Removed RSVP');
+  } else {
+    studentRsvps.add(id);
+    showToast('🎉 You\'re going! See you there.');
+  }
+  // Re-render current view
+  const area = document.getElementById('content-area');
+  renderStudent(currentView, area);
+}
+
+// ─── STUDENT DETAIL ───────────────────────────────────────
+function renderStudentDetail(el) {
+  const s = getSessionById(selectedSessionId);
+  if (!s) { navigate('upcoming'); return; }
+  const going = studentRsvps.has(s.id);
+  const tag = tagHTML(s.type);
+  const dt = formatDate(s.date);
+  const isPast = s.status === 'completed';
+  const recap = recapOverrides[s.id] || s.recap;
+
+  el.innerHTML = `
+    <button class="back-btn" onclick="navigate('${isPast ? 'past' : 'upcoming'}')">← Back</button>
+
+    <div class="detail-hero">
+      <div class="detail-hero-tag">${tag} ${isPast ? `<span class="past-badge" style="margin-left:8px">✓ Completed</span>` : ''}</div>
+      <div class="detail-title">${s.title}</div>
+      <div class="detail-course">${s.course}</div>
+      <div class="detail-meta">
+        <div class="detail-meta-item">📅 ${dt.day}</div>
+        <div class="detail-meta-item">🕐 ${dt.time}</div>
+        <div class="detail-meta-item">📍 ${s.location}</div>
+      </div>
+      <p style="margin-top:14px;font-size:13.5px;color:var(--text-muted);line-height:1.6">${s.description}</p>
+      ${!isPast ? `
+      <div style="margin-top:16px;display:flex;align-items:center;gap:12px">
+        <button class="rsvp-btn ${going ? 'rsvp-going' : 'rsvp-notgoing'}" onclick="toggleRsvpDetail(${s.id})">
+          ${going ? '✓ Going' : 'RSVP — I\'m Going'}
+        </button>
+        <span style="font-size:12.5px;color:var(--text-muted)">👤 ${s.rsvps.length} going</span>
+      </div>
+      ` : ''}
+    </div>
+
+    ${!isPast ? `<div class="countdown-box" id="countdown-box">
+      <div>
+        <div class="countdown-label">Session starts in</div>
+        <div class="countdown-units" id="countdown-units">—</div>
+      </div>
+    </div>` : ''}
+
+    <div class="detail-grid" style="margin-top:20px">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title">📋 Agenda</div>
+          ${s.agenda.map((item, i) => `
+            <div class="agenda-view-item">
+              <div class="agenda-num">${i+1}</div>
+              <div>
+                <div class="agenda-view-text">${item.text}</div>
+                <div class="agenda-view-dur">${item.duration}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+
+        ${recap ? `
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title">📝 Session Recap</div>
+          <div class="recap-box">
+            <p>${recap.text}</p>
+            ${recap.link ? `<a href="#" class="material-link" style="margin-top:12px;display:inline-flex">🔗 View recap notes</a>` : ''}
+          </div>
+        </div>` : ''}
+
+        <div class="card">
+          <div class="card-title-row">
+            <span class="card-title-text">💬 My Questions for This Session</span>
+            <span class="notepad-saved" id="notepad-saved-indicator">Saved ✓</span>
+          </div>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px">Jot down questions you want to ask — only you can see this.</p>
+          <textarea class="notepad-area" id="notepad-${s.id}" placeholder="e.g. What's the difference between intrinsic and extrinsic motivation?&#10;How does cognitive load relate to exam design?..."
+            oninput="saveNote(${s.id}, this.value)">${studentNotes[s.id] || ''}</textarea>
+        </div>
+      </div>
+
+      <div>
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-title">📎 Pre-Session Materials</div>
+          ${s.materials.map(m => `<a class="material-link" href="#">📄 ${m.label}</a>`).join('')}
+          ${s.materials.length === 0 ? `<p style="font-size:13px;color:var(--text-muted)">No materials posted yet.</p>` : ''}
+        </div>
+
+        <div class="card">
+          <div class="card-title">📍 Location</div>
+          <p style="font-size:13.5px;font-weight:600;margin-bottom:4px">${s.location}</p>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">${s.address}</p>
+          <div style="background:var(--bg);border-radius:8px;height:140px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:13px;border:1px solid var(--border);cursor:pointer" onclick="showToast('🗺 Map integration coming soon!')">
+            🗺 View on map
+          </div>
+          <a href="#" class="material-link" style="margin-top:10px" onclick="showToast('🗺 Opening directions...');return false;">📌 Get directions</a>
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (!isPast) startCountdown(s.date);
+}
+
+function toggleRsvpDetail(id) {
+  if (studentRsvps.has(id)) {
+    studentRsvps.delete(id);
+    showToast('Removed RSVP');
+  } else {
+    studentRsvps.add(id);
+    showToast('🎉 You\'re going! See you there.');
+  }
+  navigate('session-detail', id);
+}
+
+function saveNote(id, text) {
+  studentNotes[id] = text;
+  const ind = document.getElementById('notepad-saved-indicator');
+  if (ind) {
+    ind.classList.add('show');
+    clearTimeout(ind._timeout);
+    ind._timeout = setTimeout(() => ind.classList.remove('show'), 2000);
+  }
+}
+
+// ─── MY QUESTIONS (all notes across sessions) ─────────────
+function renderStudentQuestions(el) {
+  const notedSessions = getAllSessions().filter(s => studentNotes[s.id]?.trim());
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>My Questions</h1>
+      <p>Private notes and questions you've saved for each session.</p>
+    </div>
+    ${notedSessions.length === 0 ? `
+      <div class="empty-state">
+        <div class="empty-icon">💬</div>
+        <div class="empty-title">No saved questions yet</div>
+        <div class="empty-desc">Open a session and use the notepad to jot down questions.</div>
+      </div>
+    ` : notedSessions.map(s => `
+      <div class="card" style="margin-bottom:14px;cursor:pointer" onclick="navigate('session-detail',${s.id})">
+        <div class="card-title-row" style="margin-bottom:8px">
+          <span class="card-title-text">${s.title}</span>
+          <span style="font-size:12px;color:var(--text-muted)">${s.course}</span>
+        </div>
+        <div style="font-size:13.5px;color:var(--text-muted);white-space:pre-wrap;line-height:1.7;border-left:3px solid var(--accent);padding-left:12px">${escapeHTML(studentNotes[s.id])}</div>
+      </div>
+    `).join('')}
+    ${notedSessions.length > 0 ? `
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:8px">Click any card to open the session and edit your notes.</p>
+    ` : ''}
+  `;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UTILITIES
+// ═══════════════════════════════════════════════════════════
+function tagHTML(type) {
+  const map = {
+    'Quiz Prep': 'tag-quiz',
+    'Review Session': 'tag-review',
+    'Q&A': 'tag-qa',
+    'General Meetup': 'tag-general'
+  };
+  return `<span class="tag ${map[type] || 'tag-general'}">${type}</span>`;
+}
+
+function tagClass(type) {
+  const map = { 'Quiz Prep': 'tag-quiz', 'Review Session': 'tag-review', 'Q&A': 'tag-qa', 'General Meetup': 'tag-general' };
+  return map[type] || 'tag-general';
+}
+
+function formatDate(date) {
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return {
+    day: `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`,
+    time: date.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: true })
+  };
+}
+
+function startCountdown(targetDate) {
+  clearInterval(countdownInterval);
+  function update() {
+    const el = document.getElementById('countdown-units');
+    if (!el) { clearInterval(countdownInterval); return; }
+    const diff = targetDate - new Date();
+    if (diff <= 0) {
+      el.innerHTML = `<div style="color:var(--accent);font-weight:700;font-size:15px">Session is now!</div>`;
+      clearInterval(countdownInterval); return;
+    }
+    const d = Math.floor(diff / 86400000);
+    const h = Math.floor((diff % 86400000) / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    const s = Math.floor((diff % 60000) / 1000);
+    el.innerHTML = `
+      <div class="cu"><div class="cu-num">${String(d).padStart(2,'0')}</div><div class="cu-lbl">Days</div></div>
+      <div class="cu-sep">:</div>
+      <div class="cu"><div class="cu-num">${String(h).padStart(2,'0')}</div><div class="cu-lbl">Hrs</div></div>
+      <div class="cu-sep">:</div>
+      <div class="cu"><div class="cu-num">${String(m).padStart(2,'0')}</div><div class="cu-lbl">Min</div></div>
+      <div class="cu-sep">:</div>
+      <div class="cu"><div class="cu-num">${String(s).padStart(2,'0')}</div><div class="cu-lbl">Sec</div></div>
+    `;
+  }
+  update();
+  countdownInterval = setInterval(update, 1000);
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timeout);
+  t._timeout = setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+function closeModal(id) {
+  const m = document.getElementById(id);
+  if (m) m.remove();
+}
+
+function escapeHTML(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+</script>
+</body>
+</html>
